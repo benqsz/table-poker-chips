@@ -51,7 +51,7 @@ fun ResultsScreen(
 ) {
     val context = LocalContext.current
     val table = LocalTableColors.current
-    val players = ResultsExport.standings(game.state)
+    val players = ResultsExport.standings(game)
     val scope = rememberCoroutineScope()
     var drawing by remember { mutableStateOf(false) }
 
@@ -67,7 +67,7 @@ fun ResultsScreen(
                 }
             drawing = false
             if (uri != null) {
-                ResultsExport.shareImage(context, game, uri)
+                ResultsExport.shareImage(context, uri)
             } else {
                 Toast.makeText(context, "Could not save the picture", Toast.LENGTH_SHORT).show()
             }
@@ -139,9 +139,6 @@ fun ResultsScreen(
                         )
                     }
                 }
-            }
-            ResultsExport.potNote(game.state)?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
             }
         }
 

@@ -33,6 +33,36 @@ data class SavedGame(
                 state.phase != Phase.BETWEEN_HANDS && it.phase == Phase.BETWEEN_HANDS && it.handNumber == state.handNumber - 1
             }
 
+    /**
+     * Where the game stood after the last finished hand: a hand being played counts for nothing yet, so its
+     * blinds and bets are back with the players. Buy-ins and new players since then are counted.
+     */
+    val settled: GameState
+        get() {
+            val before = history.getOrNull(settledIndex) ?: return state
+            return before.copy(
+                players =
+                    state.players.map { now ->
+                        val then = before.players.getOrNull(now.id) ?: return@map now
+                        then.copy(
+                            name = now.name,
+                            stack = then.stack + now.boughtIn - then.boughtIn,
+                            boughtIn = now.boughtIn,
+                            rebuys = now.rebuys,
+                        )
+                    },
+            )
+        }
+
+    /** Where in [history] the current hand was dealt from; -1 between hands. */
+    private val settledIndex: Int
+        get() =
+            if (state.phase == Phase.BETWEEN_HANDS) {
+                -1
+            } else {
+                history.indexOfLast { it.phase == Phase.BETWEEN_HANDS && it.handNumber == state.handNumber - 1 }
+            }
+
     /** Where undo goes back to, passing over the moments a hand was dealt from; -1 when there is nowhere to go. */
     val undoIndex: Int
         get() = if (history.lastOrNull()?.dealable == true) history.lastIndex - 1 else history.lastIndex
@@ -64,13 +94,19 @@ data class SavedGame(
 
     fun handUndone(): SavedGame? = goBack(undoHandIndex)
 
-    /** Ends the game. A hand nobody has acted in is taken back, so that the results miss no blinds. */
-    fun ended(): SavedGame = dealtFrom?.let { copy(state = it, history = history.dropLast(1), finished = true) } ?: copy(finished = true)
+    /** Ends the game after the last finished hand: the hand being played is taken back. */
+    fun ended(): SavedGame = backToSettled().copy(finished = true)
 
-    /** Carries on an ended game, dealing the hand that ending it took back. */
+    /** Carries on from the last finished hand, dealing the next one afresh; a game that was ended opens again. */
     fun resumed(): SavedGame {
-        val open = if (finished) copy(finished = false) else this
-        return if (state.dealable) open.play(Action.StartHand(playMillis)) else open
+        val open = backToSettled().let { if (it.finished) it.copy(finished = false) else it }
+        return if (open.state.dealable) open.play(Action.StartHand(playMillis)) else open
+    }
+
+    /** Takes back the hand being played, keeping the buy-ins and players added during it. */
+    private fun backToSettled(): SavedGame {
+        val index = settledIndex
+        return if (index < 0) this else copy(state = settled, history = history.take(index))
     }
 
     private fun goBack(index: Int): SavedGame? = if (index < 0) null else copy(state = history[index], history = history.take(index))
@@ -88,18 +124,23 @@ data class SavedGame(
     /** Between two hands with players to deal to: never left like that, as the next hand is dealt at once. */
     private val GameState.dealable: Boolean get() = phase == Phase.BETWEEN_HANDS && playersWithChips >= 2
 
-    /** Drops the oldest states, cutting between two hands so that no hand is kept in part. */
+    /**
+     * Drops the oldest states, cutting between two hands so that no hand is kept in part: history always
+     * starts between two hands, so the deal of the current hand is never lost, even if it is a long one.
+     */
     private fun trimmed(states: List<GameState>): List<GameState> {
         if (states.size <= MAX_HISTORY) return states
-        val cut = (states.size - MAX_HISTORY until states.size).firstOrNull { states[it].phase == Phase.BETWEEN_HANDS }
-        return if (cut != null) states.drop(cut) else states.takeLast(MAX_HISTORY)
+        val cut =
+            (states.size - MAX_HISTORY until states.size).firstOrNull { states[it].phase == Phase.BETWEEN_HANDS }
+                ?: states.indexOfLast { it.phase == Phase.BETWEEN_HANDS }
+        return states.drop(cut.coerceAtLeast(0))
     }
 
     companion object {
         /** Raised when a change to the saved state needs older files read differently. */
         const val FORMAT = 1
 
-        /** States kept for undo. A hand rarely takes more than thirty, so this reaches several hands back. */
+        /** States kept for undo, unless the hand being played alone takes more. A hand rarely takes more than thirty, so this reaches several hands back. */
         const val MAX_HISTORY = 200
     }
 }

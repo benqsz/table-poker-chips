@@ -14,8 +14,6 @@ import android.text.TextUtils
 import androidx.core.content.FileProvider
 import androidx.core.graphics.createBitmap
 import app.tablepokerchips.data.SavedGame
-import app.tablepokerchips.engine.GameState
-import app.tablepokerchips.engine.Phase
 import app.tablepokerchips.engine.Player
 import app.tablepokerchips.engine.formatChips
 import java.io.File
@@ -34,9 +32,9 @@ object ResultsExport {
     private const val SHARED_DIR = "shared"
     private val dateFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.US)
 
-    /** Players from the biggest winner to the biggest loser, counting what each paid for chips. */
-    fun standings(state: GameState): List<Player> =
-        state.players.sortedWith(compareByDescending<Player> { it.net }.thenByDescending { it.stack })
+    /** Players from the biggest winner to the biggest loser after the last finished hand, counting what each paid for chips. */
+    fun standings(game: SavedGame): List<Player> =
+        game.settled.players.sortedWith(compareByDescending<Player> { it.net }.thenByDescending { it.stack })
 
     fun net(player: Player): String {
         val net = player.net
@@ -53,33 +51,22 @@ object ResultsExport {
 
     private fun paid(player: Player): String = "paid ${formatChips(player.boughtIn)}"
 
+    /** Date, finished hands and blinds. */
     fun summary(game: SavedGame): String {
-        val state = game.state
+        val state = game.settled
         val date = dateFormat.format(Instant.ofEpochMilli(game.createdAt).atZone(ZoneId.systemDefault()))
         val hands = if (state.handNumber == 1) "1 hand" else "${state.handNumber} hands"
         return "$date • $hands • blinds ${formatChips(state.smallBlind)}/${formatChips(state.bigBlind)}"
     }
 
-    /** Chips in the middle of an unfinished hand, which no stack counts yet. */
-    fun potNote(state: GameState): String? =
-        if (state.phase != Phase.BETWEEN_HANDS && state.potTotal > 0) {
-            "Hand in progress: ${formatChips(state.potTotal)} in the pot not counted."
-        } else {
-            null
-        }
-
     fun text(game: SavedGame): String =
         buildString {
-            appendLine("$APP_NAME • results")
+            appendLine("$APP_NAME • Results")
             appendLine(summary(game))
             appendLine()
-            standings(game.state).forEachIndexed { index, player ->
+            standings(game).forEachIndexed { index, player ->
                 val buyIns = extraBuyIns(player)?.let { ", $it" }.orEmpty()
                 appendLine("${index + 1}. ${player.name}: ${formatChips(player.stack)} (${net(player)}$buyIns)")
-            }
-            potNote(game.state)?.let {
-                appendLine()
-                appendLine(it)
             }
         }.trimEnd()
 
@@ -137,17 +124,15 @@ object ResultsExport {
             ?.forEach { it.delete() }
     }
 
-    /** Shares the picture written by [writeImage], with the same results as text alongside for apps that take a caption. */
+    /** Shares the picture written by [writeImage], on its own. */
     fun shareImage(
         context: Context,
-        game: SavedGame,
         uri: Uri,
     ) {
         val send =
             Intent(Intent.ACTION_SEND).apply {
                 type = "image/png"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_TEXT, text(game))
                 // Lets the receiving app, and the preview in the share sheet, read this one file.
                 clipData = ClipData.newRawUri(null, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -165,14 +150,13 @@ object ResultsExport {
 
     /** The standings as a picture: a scoreboard on green felt, one row per player. */
     fun image(game: SavedGame): Bitmap {
-        val players = standings(game.state)
-        val note = potNote(game.state)
+        val players = standings(game)
         val width = 1080
         val margin = 64f
         val rowHeight = 112f
         val rowGap = 14f
         val headerHeight = 300f
-        val footerHeight = if (note != null) 150f else 96f
+        val footerHeight = 40f
         val height = (headerHeight + players.size * (rowHeight + rowGap) + footerHeight).toInt()
 
         val bitmap = createBitmap(width, height)
@@ -238,15 +222,6 @@ object ResultsExport {
             val name = TextUtils.ellipsize(player.name, namePaint, nameWidth, TextUtils.TruncateAt.END).toString()
             canvas.drawText(name, nameLeft, baseline, namePaint)
         }
-
-        val footerTop = headerHeight + players.size * (rowHeight + rowGap)
-        if (note != null) canvas.drawText(note, margin, footerTop + 52f, paint(32f, 0xFFFFE9A6))
-        canvas.drawText(
-            "Chips left • paid in • result",
-            width - margin,
-            height - 40f,
-            paint(28f, 0xFF8CC7AC, align = Paint.Align.RIGHT),
-        )
         return bitmap
     }
 }
