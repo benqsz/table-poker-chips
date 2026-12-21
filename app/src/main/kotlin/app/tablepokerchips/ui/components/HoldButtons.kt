@@ -22,6 +22,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -53,6 +54,14 @@ private const val HOLD_MILLIS = 600
 private const val DISABLED_ALPHA = 0.3f
 
 /**
+ * The hold is a safeguard, not decoration, so it takes [HOLD_MILLIS] even when the phone shortens
+ * or turns off animations, which would otherwise end it at once.
+ */
+private object RealTime : MotionDurationScale {
+    override val scaleFactor = 1f
+}
+
+/**
  * Acts when the content is let go after being held for [HOLD_MILLIS]; [progress] runs from 0 to 1
  * meanwhile. Letting go early, or sliding the finger off, cancels.
  */
@@ -80,7 +89,7 @@ private fun Modifier.holdToConfirm(
         detectTapGestures(
             onPress = {
                 val hold =
-                    scope.launch {
+                    scope.launch(RealTime) {
                         progress.snapTo(0f)
                         progress.animateTo(1f, tween(HOLD_MILLIS, easing = LinearEasing))
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
